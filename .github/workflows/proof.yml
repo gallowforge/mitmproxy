@@ -12,12 +12,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        files: [present, removed]
-        at: [now, "2027-05-29 12:00:00", "2027-05-31 12:00:00", "2040-01-01 12:00:00"]
-        include:
-          # control: verificationcerts/trusted-root.crt ends on 2040-10-29, so the method must show failures here
-          - files: present
-            at: "2040-11-01 12:00:00"
+        # second run: when does test_emudhra start to fail? (chain in mitmproxy/certs.py:
+        # cross-sign by AAA Certificate Services ends 2028-12-31 23:59:59 UTC,
+        # cross-sign of emSign Root TLS CA - G3 ends 2039-07-09 18:30:00 UTC)
+        files: [present]
+        at: ["2028-12-31 12:00:00", "2029-01-01 12:00:00", "2039-07-09 12:00:00", "2039-07-10 12:00:00"]
     env:
       AT: ${{ matrix.at }}
       FT: /usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1
