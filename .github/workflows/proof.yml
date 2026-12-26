@@ -1,0 +1,55 @@
+name: proof
+on:
+  push:
+    branches: [proof-server-crt-expiry]
+permissions:
+  contents: read
+jobs:
+  t:
+    name: ${{ matrix.files }} @ ${{ matrix.at }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        files: [present, removed]
+        at: [now, "2027-05-29 12:00:00", "2027-05-31 12:00:00", "2040-01-01 12:00:00"]
+        include:
+          # control: verificationcerts/trusted-root.crt ends on 2040-10-29, so the method must show failures here
+          - files: present
+            at: "2040-11-01 12:00:00"
+    env:
+      AT: ${{ matrix.at }}
+      FT: /usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y faketime
+      - run: pipx install uv && uv sync --locked
+      - if: matrix.files == 'removed'
+        run: rm test/mitmproxy/net/data/server.crt test/mitmproxy/net/data/server.key
+      - name: clock and certificates as the tests will see them
+        run: |
+          run() { if [ "$AT" = now ]; then "$@"; else env LD_PRELOAD="$FT" FAKETIME="@$AT" DONT_FAKE_MONOTONIC=1 "$@"; fi; }
+          run .venv/bin/python -c 'import datetime; print("python clock:", datetime.datetime.now(datetime.timezone.utc))'
+          d=test/mitmproxy/net/data
+          if [ -f $d/server.crt ]; then
+            openssl x509 -in $d/server.crt -noout -enddate
+            run openssl verify -CAfile $d/server.crt $d/server.crt || true
+          else
+            echo "server.crt and server.key removed"
+          fi
+          openssl x509 -in $d/verificationcerts/trusted-root.crt -noout -enddate
+          run openssl verify -CAfile $d/verificationcerts/trusted-root.crt $d/verificationcerts/trusted-leaf.crt || true
+      - name: tests (whole suite, without network, the way test/run-tests-offline.sh runs it)
+        run: |
+          if [ "$AT" = now ]; then PRE=""; else PRE="LD_PRELOAD=$FT FAKETIME='@$AT' DONT_FAKE_MONOTONIC=1"; fi
+          set -o pipefail
+          sudo unshare --net -- sh -c "ip link set lo up; cd '$PWD'; $PRE '$PWD/.venv/bin/pytest' --color=no -q -rfE --timeout 60 -p no:cacheprovider" 2>&1 | tee pytest.log
+      - if: always()
+        run: |
+          { echo '```'; tail -n 1 pytest.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-log-${{ strategy.job-index }}-${{ matrix.files }}
+          path: pytest.log
